@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fog Chess Online</title>
+<style>
+:root{--bg:#f3f1ec;--fg:#1d1b18;--card:#fff;--ac:#7a3cff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15131a;--fg:#eee9f7;--card:#231f2c}}
+:root[data-theme="dark"]{--bg:#15131a;--fg:#eee9f7;--card:#231f2c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif;text-align:center;padding:8px}
+h1{font-size:18px;margin:6px 0 2px}
+#st{min-height:22px;margin:4px 0;font-weight:600}
+#lg{font-size:13px;opacity:.85;min-height:34px}
+#bd{display:grid;grid-template-columns:repeat(8,1fr);width:min(100%,460px);aspect-ratio:1;margin:6px auto;border:3px solid var(--fg)}
+.c{position:relative;display:flex;align-items:center;justify-content:center;font-size:clamp(22px,8.5vw,40px);line-height:1;user-select:none}
+.l{background:#e8d9b8}.d{background:#a97c50}
+.c.f{background:#3a3548}
+.c.f::after{content:"≋";color:#8b84a3;font-size:.6em;opacity:.6}
+.c.sel{outline:3px solid var(--ac);outline-offset:-3px}
+.c.m::before{content:"";position:absolute;width:30%;height:30%;border-radius:50%;background:rgba(122,60,255,.55)}
+.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000,0 0 1px #000}
+.k{color:#111;text-shadow:0 0 1px #fff}
+.kg{filter:drop-shadow(0 0 6px #ff3df2) drop-shadow(0 0 3px #ffe600)}
+#bt,#lb{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:8px 0}
+#lb{flex-direction:column;align-items:center;max-width:320px;margin:20px auto}
+button,input{background:var(--card);color:var(--fg);border:1px solid var(--fg);border-radius:10px;padding:10px 14px;font:inherit}
+input{width:130px;text-transform:uppercase;text-align:center}
+button:disabled{opacity:.35}
+button.on{background:var(--ac);color:#fff}
+#cv{position:fixed;inset:0;background:rgba(10,8,16,.96);color:#fff;display:none;align-items:center;justify-content:center;flex-direction:column;font-size:20px;z-index:5}
+#cv small{opacity:.7;font-size:14px;margin-top:8px}
+details{max-width:460px;margin:6px auto;text-align:left;font-size:13px}
+</style></head><body>
+<h1>🌫️ Fog Chess Online</h1>
+<div id="lb">
+<button id="bl">Pass &amp; play (one device)</button>
+<button id="bh">Host online game</button>
+<div><input id="cd" placeholder="CODE" maxlength="5"> <button id="bj">Join</button></div>
+<div id="ms"></div>
+</div>
+<div id="gm" hidden>
+<div id="st"></div><div id="bd"></div>
+<div id="bt"><button id="sb"></button><button id="nb">New game</button></div>
+<div id="lg"></div>
+</div>
+<details><summary>Rules</summary>
+<p><b>Win:</b> capture the enemy king (no check, castling or en passant).<br>
+<b>Fog:</b> you only see squares within your vision of your own pieces. Vision starts at 1 and grows by 1 every 2 of your moves.<br>
+<b>Sacrifice (once each, free action):</b> pick a queen, rook, bishop or knight. It turns into a pawn, and your king permanently gains its moves (the king glows).<br>
+<b>Promotion:</b> a pawn reaching the last rank becomes a queen. If you already have all 8 high pieces, the pawn vanishes and your opponent's most valuable non-king piece betrays them and joins you. Exception: if they have only a king, you promote normally.<br>
+<b>Online:</b> host plays White and shares the 5-letter code; the other player joins as Black.</p></details>
+<div id="cv"></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const G={K:'♚',Q:'♛',R:'♜',B:'♝',N:'♞',P:'♟'},V={K:0,Q:9,R:5,B:3,N:3,P:1};
+let b,turn,moves,kp,used,over,mode,sel,cover,log,me=null,conn=null,peer=null;
+const $=i=>document.getElementById(i);
+const send=o=>{if(conn&&conn.open)conn.send(o)};
+const other=t=>t==='w'?'b':'w',nm=t=>t==='w'?'White':'Black';
+function init(){
+ const row='RNBQKBNR';b=[];
+ for(let r=0;r<8;r++)b.push(Array(8).fill(null));
+ for(let c=0;c<8;c++){b[0][c]='b'+row[c];b[1][c]='bP';b[6][c]='wP';b[7][c]='w'+row[c]}
+ turn='w';moves={w:0,b:0};kp={w:null,b:null};used={w:0,b:0};over=0;mode=0;sel=null;cover=me?0:1;log='Fog thickens. White begins.';render()}
+const own=(p,t)=>p&&p[0]===t;
+function gen(r,c){
+ const p=b[r][c],t=p[0],o=[],e=x=>x&&x[0]!==t;
+ const add=(y,x,cap=1,emp=1)=>{if(y<0||y>7||x<0||x>7)return 0;const q=b[y][x];if(!q){if(emp)o.push([y,x]);return 1}if(e(q)&&cap)o.push([y,x]);return 0};
+ const sl=ds=>ds.forEach(([dy,dx])=>{for(let k=1;k<8;k++)if(!add(r+dy*k,c+dx*k))break});
+ const R=[[1,0],[-1,0],[0,1],[0,-1]],B=[[1,1],[1,-1],[-1,1],[-1,-1]];
+ const dir=t==='w'?-1:1;
+ const tys=[p[1]];if(p[1]==='K'&&kp[t])tys.push(kp[t]);
+ tys.forEach(ty=>{
+  if(ty==='P'){add(r+dir,c,0,1);if(!b[r+dir]?.[c]&&r===(t==='w'?6:1))add(r+2*dir,c,0,1);[-1,1].forEach(d=>{const q=b[r+dir]?.[c+d];if(e(q))o.push([r+dir,c+d])})}
+  if(ty==='N')[[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]].forEach(([a,d])=>add(r+a,c+d));
+  if(ty==='K')[...R,...B].forEach(([a,d])=>add(r+a,c+d));
+  if(ty==='R'||ty==='Q')sl(R);
+  if(ty==='B'||ty==='Q')sl(B)});
+ return o}
+function vis(v){
+ const rad=1+Math.floor(moves[v]/2),s=new Set();
+ for(let r=0;r<8;r++)for(let c=0;c<8;c++)if(own(b[r][c],v))
+  for(let y=Math.max(0,r-rad);y<=Math.min(7,r+rad);y++)for(let x=Math.max(0,c-rad);x<=Math.min(7,c+rad);x++)s.add(y*8+x);
+ return s}
+function promote(r,c,t){
+ const hi=[],en=[];
+ b.forEach((row,y)=>row.forEach((q,x)=>{if(q&&q[1]!=='P'){if(q[0]===t)hi.push(q);else if(q[1]!=='K')en.push([y,x,q])}}));
+ if(hi.length>=8&&en.length){
+  b[r][c]=null;en.sort((a,d)=>V[d[2][1]]-V[a[2][1]]);
+  const[y,x,q]=en[0];b[y][x]=t+q[1];
+  log=`💀 The pawn vanished! The enemy ${G[q[1]]} betrays its king and joins ${nm(t)}.`
+ }else{b[r][c]=t+'Q';log=hi.length>=8?'Lone enemy king: promotion allowed.':'Pawn crowned queen.'}}
+function doMove(sr,sc,r,c){
+ const p=b[sr][sc],q=b[r][c];b[sr][sc]=null;sel=null;log='';b[r][c]=p;
+ if(q&&q[1]==='K'){over=nm(turn);log='King captured. The fog lifts.';render();return}
+ if(p[1]==='P'&&r===(turn==='w'?0:7))promote(r,c,turn);
+ moves[turn]++;turn=other(turn);cover=me?0:1;render()}
+function doSac(r,c){
+ const q=b[r][c];kp[turn]=q[1];b[r][c]=turn+'P';used[turn]=1;mode=0;
+ log=`⚡ ${nm(turn)} sacrificed a ${G[q[1]]} to a pawn. The king now moves like it too!`;render()}
+const okSac=(r,c)=>own(b[r][c],turn)&&'QRBN'.includes(b[r][c][1])&&!used[turn];
+function render(){
+ const v=me||turn,vs=vis(v),bd=$('bd'),fl=me==='b';
+ const mv=sel&&!mode?gen(...sel):[];let h='';
+ for(let i=0;i<8;i++)for(let j=0;j<8;j++){
+  const r=fl?7-i:i,c=fl?7-j:j,q=b[r][c],seen=over||vs.has(r*8+c);
+  let cl='c '+((r+c)%2?'d':'l');
+  if(!seen)cl+=' f';
+  if(sel&&sel[0]===r&&sel[1]===c)cl+=' sel';
+  if(seen&&mv.some(m=>m[0]===r&&m[1]===c))cl+=' m';
+  const inner=q&&seen?`<span class="${q[0]==='w'?'w':'k'} ${q[1]==='K'&&kp[q[0]]?'kg':''}">${G[q[1]]}</span>`:'';
+  h+=`<div class="${cl}" data-r="${r}" data-c="${c}">${inner}</div>`}
+ bd.innerHTML=h;
+ const mine=!me||turn===me;
+ $('st').textContent=over?`🏆 ${over} wins!`:`${me?`You are ${nm(me)} · `:''}${me?(mine?'Your move':"Opponent's move"):nm(turn)+"'s move"} · vision ${1+Math.floor(moves[v]/2)}${mode?' · tap a piece to sacrifice':''}`;
+ const sb=$('sb');sb.disabled=!!(over||used[turn]||!mine);sb.className=mode?'on':'';
+ sb.textContent=used[me||turn]?'⚡ Sacrifice used':'⚡ Sacrifice a piece';
+ $('lg').textContent=log;
+ const cv=$('cv');
+ if(cover&&!over){cv.style.display='flex';cv.innerHTML=`${nm(turn)}'s turn<small>Other player look away, then tap</small>`}else cv.style.display='none'}
+$('bd').onclick=e=>{
+ if(cover||over||(me&&turn!==me))return;
+ const el=e.target.closest('.c');if(!el)return;
+ const r=+el.dataset.r,c=+el.dataset.c;
+ if(mode){if(okSac(r,c)){send({t:'s',a:[r,c]});doSac(r,c)}else render();return}
+ if(sel&&gen(...sel).some(m=>m[0]===r&&m[1]===c)){const a=[...sel,r,c];send({t:'m',a});doMove(...a);return}
+ sel=own(b[r][c],turn)?[r,c]:null;render()};
+$('cv').onclick=()=>{cover=0;render()};
+$('sb').onclick=()=>{mode=!mode;sel=null;render()};
+$('nb').onclick=()=>{send({t:'n'});init()};
+function start(){$('lb').hidden=true;$('gm').hidden=false;init()}
+function link(c){
+ conn=c;
+ c.on('data',d=>{
+  if(d.t==='n'){init();return}
+  if(over||turn===me)return;
+  if(d.t==='m'){const[sr,sc,r,cc]=d.a,p=b[sr]?.[sc];if(own(p,turn)&&gen(sr,sc).some(m=>m[0]===r&&m[1]===cc))doMove(sr,sc,r,cc)}
+  if(d.t==='s'&&okSac(...d.a))doSac(...d.a)});
+ c.on('close',()=>{log='⚠️ Opponent disconnected.';render()})}
+$('bl').onclick=()=>{me=null;start()};
+const need=()=>{if(window.Peer)return 1;$('ms').textContent='Online play needs internet access to load PeerJS.';return 0};
+function host(){
+ const code=Array.from({length:5},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random()*32|0]).join('');
+ peer=new Peer('fogchess-'+code);
+ peer.on('open',()=>{$('ms').innerHTML=`Your code: <b style="font-size:24px;letter-spacing:3px">${code}</b><br>Waiting for opponent…`});
+ peer.on('connection',c=>{me='w';link(c);c.on('open',start)});
+ peer.on('error',e=>{if(e.type==='unavailable-id')host();else $('ms').textContent='Connection error: '+e.type})}
+$('bh').onclick=()=>{if(need())host()};
+$('bj').onclick=()=>{
+ const code=$('cd').value.trim().toUpperCase();if(!code||!need())return;
+ $('ms').textContent='Connecting…';
+ peer=new Peer();
+ peer.on('open',()=>{const c=peer.connect('fogchess-'+code);link(c);c.on('open',()=>{me='b';start()})});
+ peer.on('error',e=>{$('ms').textContent=e.type==='peer-unavailable'?'No game with that code.':'Connection error: '+e.type})};
+</script></body></html>
